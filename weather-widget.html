@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weather widget</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#4a9fe8;--card:#fff;--ink:#14324a;--dim:#587085;--line:#d5e2ec;--sel:#d8ecfb;--acc:#1769aa}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:linear-gradient(160deg,#6db8f5,#2f86d9) fixed;color:var(--ink);font:16px Outfit,system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:20px 14px}
+section{background:var(--card);border-radius:18px;padding:16px;margin-top:12px}
+form,.row{display:flex;gap:8px;flex-wrap:wrap}
+input{flex:1;min-width:0}
+input,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 13px}
+button{cursor:pointer}
+button[aria-pressed=true]{background:var(--sel);border-color:var(--acc)}
+.row{margin-top:8px}
+.now{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.temp{font-size:4.2rem;font-weight:300;line-height:1}
+h1,h2{margin:0 0 8px;font-size:1.15rem;font-weight:500}
+small,.dim{color:var(--dim)}
+.week{display:grid;grid-template-columns:repeat(7,minmax(66px,1fr));gap:6px;overflow-x:auto}
+.week button{padding:8px 2px;display:flex;flex-direction:column;align-items:center;gap:2px}
+.past{opacity:.6}
+.hour{display:grid;grid-template-columns:52px 36px 1fr 48px 52px;align-items:center;gap:8px;padding:4px 0;border-top:1px solid var(--line)}
+.hour.cur{background:var(--sel)}
+#hours{max-height:420px;overflow-y:auto}
+svg{display:block}
+.home{text-align:center}.home svg{margin:auto}
+.home .temp{font-size:3.6rem;font-weight:700}
+.home h1{font-size:1.5rem;font-weight:700;margin:14px 0 4px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+.tiles div{background:#eaf3fe;border-radius:10px;padding:10px}
+.tiles span{display:block;color:var(--dim);font-size:.9rem}.tiles b{font-size:1.15rem}
+#chart{width:100%;height:auto}
+main>p,main>p a{color:#08233b!important}
+</style>
+</head>
+<body>
+<main>
+  <form id="form">
+    <input id="q" placeholder="Search a city or country" aria-label="City or country">
+    <button>Search</button>
+    <button type="button" id="unit">Show °F</button>
+  </form>
+  <div class="row" id="chips"></div>
+  <div class="row" id="matches"></div>
+  <p id="msg" role="status"></p>
+  <div id="app" hidden>
+    <section class="home" id="now"></section>
+    <div id="more" hidden>
+    <section><h2 id="chartTitle"></h2><svg id="chart" viewBox="0 0 600 230" role="img" aria-label="Hourly temperature chart"></svg></section>
+    <section>
+      <div class="row" style="margin:0 0 10px">
+        <button id="w0">This week</button><button id="w1">Next week</button>
+      </div>
+      <div class="week" id="week"></div>
+    </section>
+    <section><h2 id="dayTitle"></h2><div id="hours"></div></section>
+    </div>
+  </div>
+  <p><small>Weather data by <a href="https://open-meteo.com/" style="color:var(--acc)">Open-Meteo</a> (free for non-commercial use).</small></p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let searched = false, data, city, week = 0, day, fahrenheit = false;
+
+// Icons drawn with SVG (code-based pictures)
+const sun = (x,y,r) => `<g stroke="#f5a623" stroke-width="4" stroke-linecap="round"><circle cx="${x}" cy="${y}" r="${r}" fill="#ffc83d"/>${[0,45,90,135,180,225,270,315].map(a=>`<path transform="rotate(${a} ${x} ${y})" d="M${x} ${y-r-5}v-4"/>`).join('')}</g>`;
+const moon = '<path d="M40 10a22 22 0 1 0 15 36A20 20 0 0 1 40 10z" fill="#b9a7f2"/>';
+const cloud = (c='#a9c1d6') => `<path fill="${c}" d="M18 46a11 11 0 0 1 1-22 15 15 0 0 1 28-2 12 12 0 0 1 1 24z"/>`;
+const lines = (d,c,w=4) => `<path d="${d}" stroke="${c}" stroke-width="${w}" stroke-linecap="round" fill="none"/>`;
+
+// Turns the weather code into [description, picture]
+function look(code, isDay=1){
+  if(code===0) return ['Clear', isDay?sun(32,32,13):moon];
+  if(code<=2) return ['Partly cloudy', (isDay?sun(42,22,10):`<g transform="translate(12 -6) scale(.8)">${moon}</g>`)+cloud()];
+  if(code===3) return ['Cloudy', cloud('#8fa8bf')];
+  if(code<=48) return ['Fog', cloud()+lines('M14 52h36M20 60h28','#8fa8bf')];
+  if(code<=57) return ['Drizzle', cloud()+lines('M22 52v2M32 57v2M42 52v2','#3b9be8')];
+  if((code>=71&&code<=77)||code===85||code===86) return ['Snow', cloud()+lines('M22 52v.1M32 60v.1M42 52v.1','#6cc7f5',6)];
+  if(code>=95) return ['Thunderstorm', cloud('#7189a3')+'<path d="M34 36l-10 16h8l-4 12 14-18h-8l5-10z" fill="#ffc83d"/>'];
+  return ['Rain', cloud('#8fa8bf')+lines('M23 51l-4 9M34 51l-4 9M45 51l-4 9','#3b9be8')];
+}
+const icon = (code,size,isDay) => { const [name,art]=look(code,isDay); return `<svg width="${size}" height="${size}" viewBox="0 0 64 64" role="img" aria-label="${name}">${art}</svg>`; };
+const t = c => c==null ? '–' : Math.round(fahrenheit ? c*9/5+32 : c)+'°';
+const fmt = (d,o) => new Date(d+'T00:00:00Z').toLocaleDateString('en',{...o,timeZone:'UTC'});
+
+async function getJSON(url){
+  const r = await fetch(url);
+  if(!r.ok) throw new Error();
+  return r.json();
+}
+
+async function search(name){
+  $('msg').textContent = 'Searching…';
+  $('matches').innerHTML = '';
+  try{
+    const res = (await getJSON(`https://geocoding-api.open-meteo.com/v1/search?count=5&language=en&name=${encodeURIComponent(name)}`)).results;
+    if(!res){ $('msg').textContent = 'No city found. Check the spelling and try again.'; return; }
+    // Many cities share a name, so offer the other matches
+    if(res.length>1) res.forEach(c=>{
+      const b=document.createElement('button');
+      b.textContent=[c.name,c.admin1,c.country].filter(Boolean).join(', ');
+      b.onclick=()=>{searched=true; load(c)};
+      $('matches').append(b);
+    });
+    // If a country was typed, pick the country itself first
+    load(res.find(r=>r.feature_code?.startsWith('PCL') && r.name.toLowerCase()===name.toLowerCase()) || res[0]);
+  }catch{ $('msg').textContent = 'Could not connect. Check your internet and search again.'; }
+}
+
+let latest = 0;
+async function load(c){
+  const id = ++latest;
+  $('msg').textContent = 'Loading forecast…';
+  try{
+    const result = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${c.latitude}&longitude=${c.longitude}&timezone=auto&past_days=7&forecast_days=14&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day,uv_index,visibility,pressure_msl&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min`);
+    if(id!==latest) return; // a newer search has started
+    data=result; city=c; week=0; day=data.current.time.slice(0,10);
+    $('msg').textContent=''; $('app').hidden=false; render();
+  }catch{ $('msg').textContent = 'Could not load the forecast. Try again in a moment.'; }
+}
+
+// Draws the temperature line graph for the chosen day
+function drawChart(first){
+  const h=data.hourly;
+  const pts=h.temperature_2m.slice(first,first+25).map((v,n)=>({n,v:v==null?null:Math.round(fahrenheit?v*9/5+32:v)})).filter(p=>p.v!=null);
+  $('chartTitle').textContent='Temperature, '+fmt(day,{weekday:'long',day:'numeric',month:'short'});
+  if(!pts.length){ $('chart').innerHTML=''; return; }
+  const min=Math.min(...pts.map(p=>p.v))-2, max=Math.max(...pts.map(p=>p.v))+2;
+  const x=n=>30+n*22.75, y=v=>195-(v-min)/(max-min)*170;
+  const line=pts.map(p=>x(p.n)+','+y(p.v)).join(' ');
+  $('chart').innerHTML=`<polygon points="${x(pts[0].n)},195 ${line} ${x(pts.at(-1).n)},195" fill="#d8ecfb"/>
+    <polyline points="${line}" fill="none" stroke="#1769aa" stroke-width="3" stroke-linejoin="round"/>`+
+    pts.map(p=>`<circle cx="${x(p.n)}" cy="${y(p.v)}" r="4" fill="#1769aa"><title>${p.n}:00, ${p.v}°</title></circle>`+
+      (p.n%3===0?`<g font-size="16" text-anchor="middle" fill="#14324a"><text x="${x(p.n)}" y="${y(p.v)-10}">${p.v}°</text><text x="${x(p.n)}" y="218">${p.n}:00</text></g>`:'')).join('');
+}
+
+function render(){
+  const c=data.current, d=data.daily, h=data.hourly;
+  const today=c.time.slice(0,10), ti=d.time.indexOf(today);
+  const start=ti-new Date(today+'T00:00:00Z').getUTCDay()+week*7; // Sunday
+
+  const title=city.name===city.country ? city.name : [city.name,city.country].filter(Boolean).join(', ');
+  const time=new Date(c.time+'Z').toLocaleTimeString('en',{hour:'numeric',minute:'2-digit',timeZone:'UTC'});
+  const tile=(label,value)=>`<div><span>${label}</span><b>${value}</b></div>`;
+  const has=(v,f)=>v==null?'–':f(v);
+  $('now').innerHTML=`${icon(c.weather_code,96,c.is_day)}<div class="temp">${t(c.temperature_2m)}${fahrenheit?'F':'C'}</div>
+    <div class="dim">${look(c.weather_code)[0]}</div><h1></h1>
+    <small>${fmt(today,{weekday:'long',month:'long',day:'numeric',year:'numeric'})} • ${time}</small>
+    <div class="tiles">${tile('Feels like',t(c.apparent_temperature)+(fahrenheit?'F':'C'))}${tile('Humidity',c.relative_humidity_2m+'%')}${tile('Wind',Math.round(c.wind_speed_10m)+' km/h')}${tile('UV index',has(c.uv_index,Math.round))}${tile('Visibility',has(c.visibility,v=>Math.round(v/1000)+' km'))}${tile('Pressure',has(c.pressure_msl,v=>Math.round(v)+' mb'))}</div>`;
+  $('now').querySelector('h1').textContent=title;
+  $('more').hidden=!searched;
+  $('w0').setAttribute('aria-pressed',week===0);
+  $('w1').setAttribute('aria-pressed',week===1);
+
+  $('week').innerHTML='';
+  for(let i=start;i<start+7;i++){
+    const date=d.time[i], b=document.createElement('button');
+    b.className=date<today?'past':'';
+    b.setAttribute('aria-pressed',date===day);
+    b.innerHTML=`<b>${fmt(date,{weekday:'short'})}</b><small>${fmt(date,{day:'numeric',month:'short'})}</small>${icon(d.weather_code[i],40)}<span>${t(d.temperature_2m_max[i])}</span><small>${t(d.temperature_2m_min[i])}</small>`;
+    b.onclick=()=>{day=date;render()};
+    $('week').append(b);
+  }
+
+  $('dayTitle').textContent='Hourly, '+fmt(day,{weekday:'long',day:'numeric',month:'long'});
+  const first=h.time.indexOf(day+'T00:00');
+  drawChart(first);
+  let html='<div class="hour dim"><span>Time</span><span></span><span>Weather</span><span>Temp</span><span>Rain</span></div>';
+  for(let n=0;n<=24;n++){
+    const i=first+n;
+    if(!h.time[i]) break;
+    const cur=h.time[i].slice(0,13)===c.time.slice(0,13);
+    const rain=h.precipitation_probability[i];
+    html+=`<div class="hour${cur?' cur':''}"><span>${n===24?'24:00':h.time[i].slice(11)}</span>${icon(h.weather_code[i],36,h.is_day[i])}<span>${look(h.weather_code[i])[0]}</span><b>${t(h.temperature_2m[i])}</b><span class="dim">${rain==null?'–':rain+'%'}</span></div>`;
+  }
+  $('hours').innerHTML=html;
+  const now=$('hours').querySelector('.cur');
+  $('hours').scrollTop = now ? now.offsetTop-$('hours').offsetTop : 0;
+}
+
+$('form').onsubmit=e=>{e.preventDefault(); const v=$('q').value.trim(); if(v){searched=true; search(v)}};
+$('unit').onclick=()=>{fahrenheit=!fahrenheit; $('unit').textContent=fahrenheit?'Show °C':'Show °F'; if(data) render()};
+$('w0').onclick=()=>{week=0; day=data.current.time.slice(0,10); render()};
+$('w1').onclick=()=>{week=1; const d=new Date(data.current.time.slice(0,10)+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+7-d.getUTCDay()); day=d.toISOString().slice(0,10); render()};
+['London','New York','Dubai','Tokyo','Sydney'].forEach(n=>{
+  const b=document.createElement('button');
+  b.textContent=n; b.onclick=()=>{searched=true; search(n)};
+  $('chips').append(b);
+});
+search('London');
+</script>
+</body>
+</html>
